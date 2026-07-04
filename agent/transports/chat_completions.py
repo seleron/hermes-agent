@@ -86,8 +86,31 @@ def _snake_case_gemini_thinking_config(config: dict | None) -> dict | None:
     if isinstance(config.get("thinkingLevel"), str) and config["thinkingLevel"].strip():
         translated["thinking_level"] = config["thinkingLevel"].strip().lower()
     if isinstance(config.get("thinkingBudget"), (int, float)):
-        translated["thinking_budget"] = int(config["thinkingBudget"])
+        translated["thinking_budget_tokens"] = int(config["thinkingBudget"])
     return translated or None
+
+
+# Maps Hermes' coarse effort levels to token budgets for llama.cpp-style servers.
+# The server's --reasoning-budget CLI flag is the hard cap; this overrides it per-request.
+_EFFORT_TO_TOKENS: dict[str, int] = {"minimal": 256, "low": 512, "medium": 1024, "high": 2048, "xhigh": 4096}
+
+
+def _apply_thinking_budget(api_kwargs: dict[str, Any], reasoning_config: dict | None):
+    """Convert Hermes effort strings to thinking_budget_tokens for llama.cpp.
+
+    The server parses top-level ``thinking_budget_tokens`` from the request body
+    (server-common.cpp line 1126-1128). This bridges Hermes' effort levels into
+    that parameter so the reasoning budget is actually respected per-request.
+    """
+    if not isinstance(reasoning_config, dict):
+        return
+    enabled = reasoning_config.get("enabled")
+    if enabled is False or enabled is None:
+        return
+    effort = str(reasoning_config.get("effort", "")).strip().lower()
+    tokens = _EFFORT_TO_TOKENS.get(effort)
+    if tokens is not None:
+        api_kwargs["thinking_budget_tokens"] = tokens
 
 
 def _is_gemini_openai_compat_base_url(base_url: Any) -> bool:
@@ -448,6 +471,9 @@ class ChatCompletionsTransport(ProviderTransport):
         if extra_body:
             api_kwargs["extra_body"] = extra_body
 
+        # Convert Hermes effort strings to thinking_budget_tokens for llama.cpp.
+        _apply_thinking_budget(api_kwargs, reasoning_config)
+
         # Request overrides last (service_tier etc.)
         overrides = params.get("request_overrides")
         if overrides:
@@ -593,6 +619,9 @@ class ChatCompletionsTransport(ProviderTransport):
                 }
             if extra_body:
                 api_kwargs["extra_body"] = extra_body
+
+        # Convert Hermes effort strings to thinking_budget_tokens for llama.cpp.
+        _apply_thinking_budget(api_kwargs, reasoning_config)
 
         return api_kwargs
 
