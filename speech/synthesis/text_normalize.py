@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 
 # Sentinel appended to former heading lines so smooth_whitespace_for_tts folds the
 # heading into the sentence after it ("Weather, it will be sunny") instead of a bare
@@ -100,6 +101,14 @@ def normalize_symbols_for_tts(text: str) -> str:
         return ""
     text = re.sub("[   ]", " ", str(text))  # non-breaking / thin spaces
     text = text.replace("\u2212", "-").replace("…", "...")  # minus sign, ellipsis
+    # Circumflex and other diacritical marks that TTS engines may pronounce
+    # literally or awkwardly — strip them to the base letter.
+    text = "".join(
+        ch for ch in unicodedata.normalize("NFD", text)
+        if unicodedata.category(ch) != "Mn"
+    )
+    # Standalone circumflex (not part of a combining sequence, e.g. "^marked")
+    text = re.sub(r"(?<!\w)\^+|\^+(?!\w)", " ", text)
     text = _normalize_temperature_ranges(text)
     # Temperatures with a number first, then bare units ("measured in degrees C"),
     # then any remaining degree symbol (angles, stray cases).
