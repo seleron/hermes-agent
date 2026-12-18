@@ -167,6 +167,29 @@ def _reasoning_config_for_model(model: str, reasoning_config: dict | None, base_
     return clamp_chat_reasoning(reasoning_config, model, base_url)
 
 
+# Maps Hermes' coarse effort levels to token budgets for llama.cpp-style servers.
+# The server's --reasoning-budget CLI flag is the hard cap; this overrides it per-request.
+_EFFORT_TO_TOKENS: dict[str, int] = {"minimal": 256, "low": 512, "medium": 1024, "high": 2048, "xhigh": 4096}
+
+
+def _apply_thinking_budget(api_kwargs: dict[str, Any], reasoning_config: dict | None):
+    """Convert Hermes effort strings to thinking_budget_tokens for llama.cpp.
+
+    The server parses top-level ``thinking_budget_tokens`` from the request body
+    (server-common.cpp line 1126-1128). This bridges Hermes' effort levels into
+    that parameter so the reasoning budget is actually respected per-request.
+    """
+    if not isinstance(reasoning_config, dict):
+        return
+    enabled = reasoning_config.get("enabled")
+    if enabled is False or enabled is None:
+        return
+    effort = str(reasoning_config.get("effort", "")).strip().lower()
+    tokens = _EFFORT_TO_TOKENS.get(effort)
+    if tokens is not None:
+        api_kwargs["thinking_budget_tokens"] = tokens
+
+
 from agent.gemini_model_family import (
     build_gemini_thinking_config as _build_gemini_thinking_config,
     effective_gemini_max_output_tokens,
@@ -570,6 +593,10 @@ class ChatCompletionsTransport(ProviderTransport):
             extra_body.update(params["extra_body_additions"])
         if extra_body:
             api_kwargs["extra_body"] = extra_body
+
+        # Convert Hermes effort strings to thinking_budget_tokens for llama.cpp.
+        _apply_thinking_budget(api_kwargs, reasoning_config)
+
         if params.get("request_overrides"):
             api_kwargs.update(params["request_overrides"])
         return _finish_kwargs(api_kwargs, sanitized, params, compat)
@@ -618,6 +645,10 @@ class ChatCompletionsTransport(ProviderTransport):
                 extra_body = {k: v for k, v in extra_body.items() if k in ("thinking_config", "thinkingConfig", "max_output_tokens")}
             if extra_body:
                 api_kwargs["extra_body"] = extra_body
+
+        # Convert Hermes effort strings to thinking_budget_tokens for llama.cpp.
+        _apply_thinking_budget(api_kwargs, reasoning_config)
+
         return _finish_kwargs(api_kwargs, sanitized, params, compat)
 
     def normalize_response(self, response: Any, **kwargs) -> NormalizedResponse:
